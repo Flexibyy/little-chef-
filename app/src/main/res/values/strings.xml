@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Augenruhe</string>
+    <string name="service_summary">Legt einen Rot- und Dunkelfilter über den ganzen Bildschirm.</string>
+    <string name="service_description">Augenruhe braucht diesen Dienst nur, um einen Farbfilter über alles zu legen, auch über Statusleiste, Benachrichtigungen und Sperrbildschirm. Die App liest keine Bildschirminhalte und hat keinen Internetzugriff.</string>
+</resources>

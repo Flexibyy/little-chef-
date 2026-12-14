@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:id="@+id/content"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Augenruhe"
+            android:textColor="@color/text"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:text="Maximaler Filter. Sieht nicht gut aus, soll es auch nicht."
+            android:textColor="@color/text_dim" />
+
+        <!-- Status / Dienst -->
+        <LinearLayout style="@style/Card">
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+            <Button
+                android:id="@+id/btnService"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Bedienungshilfe einschalten" />
+            <TextView
+                android:id="@+id/serviceHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Falls Android den Schalter ausgraut: App-Info › ⋮ (oben rechts) › «Eingeschränkte Einstellungen zulassen», dann nochmals versuchen."
+                android:textColor="@color/text_dim"
+                android:textSize="13sp" />
+            <Switch
+                android:id="@+id/swEnabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Filter eingeschaltet"
+                android:textColor="@color/text"
+                android:textSize="18sp" />
+        </LinearLayout>
+
+        <!-- Stärke -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Heading" android:text="Voreinstellungen" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button android:id="@+id/presetMax" style="@style/Preset" android:text="Maximum" />
+                <Button android:id="@+id/presetNight" style="@style/Preset" android:text="Nacht" />
+                <Button android:id="@+id/presetSoft" style="@style/Preset" android:text="Sanft" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/lblTemp" style="@style/Label" />
+            <SeekBar android:id="@+id/seekTemp" style="@style/Slider" android:max="60" />
+
+            <TextView android:id="@+id/lblIntensity" style="@style/Label" />
+            <SeekBar android:id="@+id/seekIntensity" style="@style/Slider" android:max="95" />
+
+            <TextView android:id="@+id/lblDim" style="@style/Label" />
+            <SeekBar android:id="@+id/seekDim" style="@style/Slider" android:max="95" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Beim Ziehen zeigt der Filter kurz eine Vorschau, auch wenn er laut Zeitplan gerade aus ist."
+                android:textColor="@color/text_dim"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- Zeitplan -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Heading" android:text="Zeitplan" />
+            <RadioGroup
+                android:id="@+id/modeGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/modeAlways" style="@style/Radio" android:text="Immer an" />
+                <RadioButton android:id="@+id/modeTimes" style="@style/Radio" android:text="Feste Zeiten" />
+                <RadioButton android:id="@+id/modeSun" style="@style/Radio" android:text="Sonnenuntergang bis Sonnenaufgang" />
+            </RadioGroup>
+
+            <LinearLayout
+                android:id="@+id/timesRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button android:id="@+id/btnStart" style="@style/Preset" />
+                <Button android:id="@+id/btnEnd" style="@style/Preset" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sunRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView android:id="@+id/sunInfo" style="@style/Label" />
+                <Button
+                    android:id="@+id/btnLocation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Aktuellen Standort übernehmen" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Tipps -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/Heading" android:text="Noch mehr rausholen" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:textColor="@color/text"
+                android:text="• Nachtlicht und Augenkomfort-Modus von Pixel ausschalten, sonst wird das Bild nur matschig.\n• Einstellungen › Bedienungshilfen › Farbe und Bewegung › Extra dunkel: macht das Display selbst dunkler als normal möglich. Mit Augenruhe kombinierbar.\n• Dunkles Design einschalten.\n• Alle 20 Minuten 20 Sekunden in die Ferne schauen und bewusst blinzeln." />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
