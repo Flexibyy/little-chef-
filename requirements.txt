@@ -1,0 +1,7 @@
+# Laufzeit (vollständig offline, keine KI-/ML-Bibliotheken)
+numpy>=1.24
+opencv-python>=4.8        # GUI-Version (imshow); auf Servern ohne Display: opencv-python-headless
+sounddevice>=0.4.6        # Mikrofon (PortAudio); optional - ohne läuft das System ohne Audio
+
+# Tests
+pytest>=7.0

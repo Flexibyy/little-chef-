@@ -1,0 +1,124 @@
+{
+  "camera": {
+    "device_index": -1,
+    "width": 1280,
+    "height": 720,
+    "fps": 60,
+    "max_probe_index": 6
+  },
+  "audio": {
+    "enabled": true,
+    "device_index": -1,
+    "sample_rate": 44100,
+    "block_size": 256,
+    "fft_size": 1024,
+    "hop_size": 256,
+    "buffer_seconds": 4.0,
+    "latency_offset_s": 0.0,
+    "onset_threshold": 3.5,
+    "min_onset_interval_s": 0.04,
+    "min_peak_dbfs": -45.0,
+    "glass_centroid_hz": 3000.0,
+    "table_centroid_hz": 1200.0,
+    "glass_hf_ratio": 0.35,
+    "slide_crest_max": 5.5
+  },
+  "surface": {
+    "width_mm": 400.0,
+    "height_mm": 300.0,
+    "px_per_mm": 1.5
+  },
+  "glass": {
+    "inner_radius_mm": 36.0,
+    "outer_radius_mm": 39.0,
+    "detection_method": "hough",
+    "radius_tolerance": 0.15,
+    "hough_param1": 90.0,
+    "hough_param2": 22.0,
+    "marker_hsv_low": [
+      140,
+      90,
+      80
+    ],
+    "marker_hsv_high": [
+      170,
+      255,
+      255
+    ],
+    "marker_min_diameter_mm": 6.0,
+    "marker_max_diameter_mm": 40.0,
+    "roi_margin_mm": 60.0,
+    "max_lost_frames": 15,
+    "process_noise": 200000000.0,
+    "gate_chi2": 25.0,
+    "measurement_noise_mm": 1.5,
+    "flow_velocity_noise": 60.0,
+    "moving_speed_mm_s": 15.0
+  },
+  "dice": {
+    "edge_mm": 16.0,
+    "detection_method": "background",
+    "hsv_low": [
+      0,
+      0,
+      170
+    ],
+    "hsv_high": [
+      180,
+      60,
+      255
+    ],
+    "bg_diff_threshold": 35,
+    "min_area_factor": 0.45,
+    "max_area_factor": 2.2,
+    "max_aspect": 1.6,
+    "min_solidity": 0.75,
+    "measurement_noise_mm": 2.5
+  },
+  "physics": {
+    "gravity": 9810.0,
+    "mass_g": 4.5,
+    "mu_table": 0.32,
+    "mu_table_std": 0.07,
+    "mu_tumble_extra": 0.25,
+    "tumble_speed": 250.0,
+    "restitution_wall": 0.35,
+    "restitution_wall_std": 0.12,
+    "mu_wall": 0.25,
+    "mu_wall_std": 0.08,
+    "viscous_damping": 0.4,
+    "rest_speed": 6.0,
+    "radius_min_factor": 0.5,
+    "radius_max_factor": 0.62,
+    "substep_s": 0.002,
+    "random_accel": 400.0
+  },
+  "prediction": {
+    "num_particles": 400,
+    "rollout_particles": 250,
+    "rollout_rate_hz": 12.0,
+    "rollout_max_time_s": 2.5,
+    "rollout_substep_s": 0.004,
+    "glass_stop_decel": 2500.0,
+    "glass_stop_decel_std": 900.0,
+    "resample_ess_ratio": 0.5,
+    "param_jitter": 0.02,
+    "init_position_std_mm": 3.0,
+    "audio_window_s": 0.035,
+    "audio_hit_likelihood": 1.0,
+    "audio_miss_likelihood": 0.35,
+    "audible_impact_speed": 120.0,
+    "silent_penalty": 0.7,
+    "confidence_radius_mm": 8.0,
+    "histogram_cell_mm": 2.0,
+    "num_display_trajectories": 12
+  },
+  "ui": {
+    "window_name": "Dice Tracking & Prediction",
+    "board_height_px": 540,
+    "show_flow": true,
+    "show_particles": true
+  },
+  "calibration_file": "config/calibration.json",
+  "random_seed": null
+}
