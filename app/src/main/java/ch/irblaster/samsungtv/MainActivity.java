@@ -62,8 +62,12 @@ public class MainActivity extends Activity {
     private int mode;
     private android.hardware.usb.UsbManager usb;
     private TiqiaaUsb tiqiaa;
-    private long pendingCode = -1;
+    private int[] pendingPattern;
     private String pendingName;
+    private int pendingLearnSlot = -1;
+    private LinearLayout tvPage, lightPage;
+    private Button tabTv, tabLight;
+    private final Button[] learnButtons = new Button[LightCodes.SLOTS.length];
     private final java.util.concurrent.ExecutorService worker =
             java.util.concurrent.Executors.newSingleThreadExecutor();
 
@@ -73,10 +77,14 @@ public class MainActivity extends Activity {
             String a = intent.getAction();
             if (ACTION_USB_PERMISSION.equals(a)) {
                 boolean ok = intent.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false);
-                if (ok && pendingCode >= 0) {
-                    long code = pendingCode;
-                    pendingCode = -1;
-                    sendTiqiaa(code, pendingName);
+                if (ok && pendingLearnSlot >= 0) {
+                    int slot = pendingLearnSlot;
+                    pendingLearnSlot = -1;
+                    learn(slot);
+                } else if (ok && pendingPattern != null) {
+                    int[] p = pendingPattern;
+                    pendingPattern = null;
+                    sendTiqiaa(p, pendingName);
                 } else if (!ok) {
                     status.setText("USB-Zugriff verweigert");
                 }
@@ -127,12 +135,14 @@ public class MainActivity extends Activity {
         int p = dp(20);
         root.setPadding(p, dp(40), p, p);
 
-        TextView title = new TextView(this);
-        title.setText("Samsung TV");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(26);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(title);
+        LinearLayout tabs = new LinearLayout(this);
+        tabTv = makeButton("📺 TV", "#1A73E8", 16);
+        tabLight = makeButton("🎄 Lichterkette", "#2A2F36", 16);
+        tabs.addView(sized(tabTv, dp(150), dp(48)));
+        tabs.addView(sized(tabLight, dp(150), dp(48)));
+        tabTv.setOnClickListener(v -> showPage(false));
+        tabLight.setOnClickListener(v -> showPage(true));
+        root.addView(tabs);
 
         status = new TextView(this);
         status.setTextColor(Color.parseColor("#9AA4B2"));
@@ -155,19 +165,27 @@ public class MainActivity extends Activity {
         usbInfo.setOnClickListener(v -> showUsbInfo());
         root.addView(usbInfo);
 
+        tvPage = new LinearLayout(this);
+        tvPage.setOrientation(LinearLayout.VERTICAL);
+        tvPage.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(tvPage);
+        lightPage = buildLightPage();
+        root.addView(lightPage);
+        lightPage.setVisibility(View.GONE);
+
         // Großer Power-Knopf
         Button power = makeButton("POWER", "#D93025", 30);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(160), dp(160));
         lp.bottomMargin = dp(16);
         power.setLayoutParams(lp);
         ((GradientDrawable) power.getBackground()).setCornerRadius(dp(80));
-        power.setOnClickListener(v -> send(POWER, "Power"));
-        root.addView(power);
+        power.setOnClickListener(v -> sendPattern(samsungPattern(POWER), 2, "Power"));
+        tvPage.addView(power);
 
         LinearLayout onOff = new LinearLayout(this);
         onOff.addView(sized(makeCmd("EIN", POWER_ON, "#1E8E3E"), dp(120), dp(56)));
         onOff.addView(sized(makeCmd("AUS", POWER_OFF, "#5F6368"), dp(120), dp(56)));
-        root.addView(onOff);
+        tvPage.addView(onOff);
 
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(3);
@@ -182,7 +200,7 @@ public class MainActivity extends Activity {
         for (Object[] k : keys) {
             grid.addView(sized(makeCmd((String) k[0], (Long) k[1], "#2A2F36"), dp(96), dp(56)));
         }
-        root.addView(grid);
+        tvPage.addView(grid);
 
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
@@ -307,7 +325,7 @@ public class MainActivity extends Activity {
 
     private Button makeCmd(String label, long code, String color) {
         Button b = makeButton(label, color, 16);
-        b.setOnClickListener(v -> send(code, label));
+        b.setOnClickListener(v -> sendPattern(samsungPattern(code), 2, label));
         return b;
     }
 
@@ -332,13 +350,15 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    private void send(long code, String name) {
+    /** Sendet ein µs-Muster (beginnt mit Puls) über den gewählten Sender. */
+    private void sendPattern(int[] pattern, int repeats, String name) {
+        int[] full = repeatPattern(pattern, repeats, 46000);
         if (mode == MODE_TIQIAA) {
-            sendTiqiaa(code, name);
+            sendTiqiaa(full, name);
             return;
         }
         if (mode == MODE_AUDIO) {
-            sendAudio(samsungPattern(code), name);
+            sendAudio(full, name);
             return;
         }
         if (!hasIr()) {
@@ -346,7 +366,7 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            ir.transmit(FREQ, samsungPattern(code));
+            ir.transmit(FREQ, full);
             status.setText("Gesendet: " + name);
             buzz();
         } catch (Throwable e) {
@@ -354,28 +374,46 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void sendTiqiaa(long code, String name) {
+    /** Muster n-mal hintereinander mit Pause dazwischen. */
+    static int[] repeatPattern(int[] p, int repeats, int gapUs) {
+        if (repeats <= 1) return p;
+        int[] out = new int[p.length * repeats + (repeats - 1)];
+        int i = 0;
+        for (int r = 0; r < repeats; r++) {
+            if (r > 0) out[i++] = gapUs;
+            System.arraycopy(p, 0, out, i, p.length);
+            i += p.length;
+        }
+        return out;
+    }
+
+    /** Fragt bei Bedarf die USB-Berechtigung an. @return true wenn Zugriff schon da ist */
+    private boolean ensureUsbPermission(android.hardware.usb.UsbDevice dev) {
+        if (usb.hasPermission(dev)) return true;
+        android.content.Intent i = new android.content.Intent(ACTION_USB_PERMISSION).setPackage(getPackageName());
+        int flags = android.os.Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0;
+        usb.requestPermission(dev, android.app.PendingIntent.getBroadcast(this, 0, i, flags));
+        status.setText("USB-Zugriff erlauben …");
+        return false;
+    }
+
+    private void sendTiqiaa(int[] pattern, String name) {
         android.hardware.usb.UsbDevice dev = tiqiaaDevice();
         if (dev == null) {
             status.setText("Tiqiaa-Stick nicht gefunden – einstecken");
             return;
         }
-        if (!usb.hasPermission(dev)) {
-            pendingCode = code;
+        if (!ensureUsbPermission(dev)) {
+            pendingPattern = pattern;
             pendingName = name;
-            android.content.Intent i = new android.content.Intent(ACTION_USB_PERMISSION).setPackage(getPackageName());
-            int flags = android.os.Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0;
-            usb.requestPermission(dev, android.app.PendingIntent.getBroadcast(this, 0, i, flags));
-            status.setText("USB-Zugriff erlauben …");
             return;
         }
         status.setText("Sende " + name + " …");
-        final int[] pattern = samsungPattern(code);
         worker.execute(() -> {
             String result;
             try {
                 if (tiqiaa == null) tiqiaa = new TiqiaaUsb(usb, dev);
-                tiqiaa.sendIr(pattern, 2, 46000);
+                tiqiaa.sendIr(pattern, 1, 50000);
                 result = "Gesendet: " + name + " (Tiqiaa)";
             } catch (Throwable e) {
                 closeTiqiaa();
@@ -420,7 +458,7 @@ public class MainActivity extends Activity {
                 track.write(pcm, 0, pcm.length);
                 track.play();
                 Thread.sleep((pcm.length / 2) * 1000L / SAMPLE_RATE + 100);
-                result = "Gesendet: " + name + " (USB-C)";
+                result = "Gesendet: " + name + " (Audio)";
             } catch (Throwable e) {
                 result = "Fehler: " + e;
             } finally {
@@ -437,14 +475,11 @@ public class MainActivity extends Activity {
         try { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0); } catch (Throwable ignored) { }
     }
 
-    /** Pattern (µs) -> Stereo-PCM. 300 ms Stille vorab, damit der USB-DAC aufwacht. Frame 2x mit 46 ms Pause. */
+    /** Pattern (µs) -> Stereo-PCM. 300 ms Stille vorab, damit der USB-DAC aufwacht. */
     static short[] buildAudio(int[] pattern) {
         java.util.ArrayList<int[]> segs = new java.util.ArrayList<>();
         segs.add(new int[]{0, 300000});
-        for (int rep = 0; rep < 2; rep++) {
-            for (int i = 0; i < pattern.length; i++) segs.add(new int[]{i % 2 == 0 ? 1 : 0, pattern[i]});
-            segs.add(new int[]{0, 46000});
-        }
+        for (int i = 0; i < pattern.length; i++) segs.add(new int[]{i % 2 == 0 ? 1 : 0, pattern[i]});
         segs.add(new int[]{0, 50000});
         int total = 0;
         for (int[] sg : segs) total += (int) Math.round(sg[1] * (double) SAMPLE_RATE / 1e6);
@@ -462,6 +497,169 @@ public class MainActivity extends Activity {
             }
         }
         return out;
+    }
+
+    /** NEC-Muster (Lichterketten, LED-Strips): Header 9000/4500 µs, 32 Bit MSB zuerst wie in IRremote notiert. */
+    static int[] necPattern(long code) {
+        int[] p = new int[2 + 32 * 2 + 1];
+        int i = 0;
+        p[i++] = 9000;
+        p[i++] = 4500;
+        for (int bit = 31; bit >= 0; bit--) {
+            p[i++] = 560;
+            p[i++] = ((code >> bit) & 1) == 1 ? 1690 : 560;
+        }
+        p[i] = 560;
+        return p;
+    }
+
+    private void showPage(boolean light) {
+        tvPage.setVisibility(light ? View.GONE : View.VISIBLE);
+        lightPage.setVisibility(light ? View.VISIBLE : View.GONE);
+        ((GradientDrawable) tabTv.getBackground()).setColor(Color.parseColor(light ? "#2A2F36" : "#1A73E8"));
+        ((GradientDrawable) tabLight.getBackground()).setColor(Color.parseColor(light ? "#1E8E3E" : "#2A2F36"));
+    }
+
+    private TextView heading(String t) {
+        TextView h = new TextView(this);
+        h.setText(t);
+        h.setTextColor(Color.WHITE);
+        h.setTextSize(17);
+        h.setTypeface(Typeface.DEFAULT_BOLD);
+        h.setPadding(0, dp(22), 0, dp(4));
+        return h;
+    }
+
+    private TextView hint(String t) {
+        TextView h = new TextView(this);
+        h.setText(t);
+        h.setTextColor(Color.parseColor("#9AA4B2"));
+        h.setTextSize(13);
+        h.setGravity(Gravity.CENTER);
+        h.setPadding(0, 0, 0, dp(6));
+        return h;
+    }
+
+    private LinearLayout buildLightPage() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        page.addView(heading("Deine Fernbedienung (anlernen)"));
+        page.addView(hint("Lange drücken = Taste anlernen (Tiqiaa-Stick)\nKurz drücken = senden"));
+        GridLayout g = new GridLayout(this);
+        g.setColumnCount(3);
+        for (int i = 0; i < LightCodes.SLOTS.length; i++) {
+            final int slot = i;
+            Button b = makeButton(LightCodes.SLOTS[i], "#2A2F36", 15);
+            b.setOnClickListener(v -> sendLearned(slot));
+            b.setOnLongClickListener(v -> { learn(slot); return true; });
+            learnButtons[i] = b;
+            g.addView(sized(b, dp(96), dp(52)));
+        }
+        page.addView(g);
+        refreshLearned();
+
+        page.addView(heading("Standard 24-Tasten-RGB"));
+        page.addView(hint("Die häufigste Lichterketten-/LED-Fernbedienung"));
+        page.addView(codeGrid(LightCodes.KEYS_24, 4));
+
+        page.addView(heading("Standard 44-Tasten-RGB"));
+        page.addView(codeGrid(LightCodes.KEYS_44, 4));
+        return page;
+    }
+
+    private GridLayout codeGrid(Object[][] keys, int cols) {
+        GridLayout g = new GridLayout(this);
+        g.setColumnCount(cols);
+        for (Object[] k : keys) {
+            String label = (String) k[0];
+            long code = (Long) k[1];
+            String color = (String) k[2];
+            Button b = makeButton(label, color, 13);
+            if (isLight(color)) b.setTextColor(Color.BLACK);
+            b.setOnClickListener(v -> sendPattern(necPattern(code), 1, label));
+            g.addView(sized(b, dp(72), dp(48)));
+        }
+        return g;
+    }
+
+    private static boolean isLight(String hex) {
+        int c = Color.parseColor(hex);
+        return (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000 > 160;
+    }
+
+    private android.content.SharedPreferences learnedPrefs() {
+        return getSharedPreferences("learned", MODE_PRIVATE);
+    }
+
+    private int[] loadLearned(int slot) {
+        String v = learnedPrefs().getString("slot" + slot, null);
+        if (v == null || v.isEmpty()) return null;
+        String[] parts = v.split(",");
+        int[] p = new int[parts.length];
+        for (int i = 0; i < p.length; i++) p[i] = Integer.parseInt(parts[i]);
+        return p;
+    }
+
+    private void refreshLearned() {
+        for (int i = 0; i < learnButtons.length; i++) {
+            boolean has = loadLearned(i) != null;
+            ((GradientDrawable) learnButtons[i].getBackground())
+                    .setColor(Color.parseColor(has ? "#1E8E3E" : "#2A2F36"));
+        }
+    }
+
+    private void sendLearned(int slot) {
+        int[] p = loadLearned(slot);
+        if (p == null) {
+            status.setText("„" + LightCodes.SLOTS[slot] + "“ noch nicht angelernt – lange drücken");
+            return;
+        }
+        sendPattern(p, 1, LightCodes.SLOTS[slot]);
+    }
+
+    private void learn(int slot) {
+        android.hardware.usb.UsbDevice dev = tiqiaaDevice();
+        if (dev == null) {
+            status.setText("Anlernen geht nur mit dem Tiqiaa-Stick – einstecken");
+            return;
+        }
+        if (!ensureUsbPermission(dev)) {
+            pendingLearnSlot = slot;
+            return;
+        }
+        final String name = LightCodes.SLOTS[slot];
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("„" + name + "“ anlernen")
+                .setMessage("Original-Fernbedienung auf den Stick richten (5–10 cm) und die Taste kurz drücken …")
+                .setCancelable(false)
+                .show();
+        worker.execute(() -> {
+            String result;
+            try {
+                if (tiqiaa == null) tiqiaa = new TiqiaaUsb(usb, dev);
+                int[] p = tiqiaa.learn(10000);
+                if (p == null) {
+                    result = "Kein Signal empfangen – nochmal versuchen";
+                } else {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < p.length; i++) { if (i > 0) sb.append(','); sb.append(p[i]); }
+                    learnedPrefs().edit().putString("slot" + slot, sb.toString()).apply();
+                    result = "„" + name + "“ angelernt (" + (p.length + 1) / 2 + " Impulse)";
+                }
+            } catch (Throwable e) {
+                closeTiqiaa();
+                result = "Fehler beim Anlernen: " + e.getMessage();
+            }
+            final String r = result;
+            runOnUiThread(() -> {
+                try { dlg.dismiss(); } catch (Exception ignored) { }
+                status.setText(r);
+                refreshLearned();
+                buzz();
+            });
+        });
     }
 
     /** Baut das Puls/Pausen-Muster (Mikrosekunden) für einen Samsung32-Code. */

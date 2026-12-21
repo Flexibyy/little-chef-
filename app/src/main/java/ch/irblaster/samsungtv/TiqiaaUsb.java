@@ -88,6 +88,108 @@ public class TiqiaaUsb {
         readReplies(400);
     }
 
+    /**
+     * Lernmodus: wartet bis zu timeoutMs auf ein IR-Signal der Original-Fernbedienung.
+     * @return Puls/Pausen-Muster in µs (beginnt mit Puls) oder null bei Zeitüberschreitung
+     */
+    public synchronized int[] learn(int timeoutMs) throws IOException {
+        sendMode = false;
+        drain();
+        sendPacket(cmd('R'));
+        readPacket(500);
+        sendPacket(cmd('O'));
+        long end = System.currentTimeMillis() + timeoutMs;
+        try {
+            while (System.currentTimeMillis() < end) {
+                byte[] pk = readPacket(end - System.currentTimeMillis());
+                if (pk == null) break;
+                // Paket: 'S''T' CmdId Typ <Daten...> Status 'E''N'
+                int dataLen = pk.length - 4 - 3;
+                if (dataLen >= 8) {
+                    byte[] d = new byte[dataLen];
+                    System.arraycopy(pk, 4, d, 0, dataLen);
+                    int[] us = decode(d);
+                    if (us != null) return us;
+                }
+            }
+        } finally {
+            try { sendPacket(cmd('C')); readPacket(300); } catch (Exception ignored) { }
+        }
+        return null;
+    }
+
+    /** Tiqiaa-Empfangsbytes -> µs-Muster (zusammenfassen, normalisieren). */
+    static int[] decode(byte[] data) {
+        java.util.ArrayList<int[]> runs = new java.util.ArrayList<>(); // {level, µs}
+        for (byte x : data) {
+            int v = x & 0xFF;
+            int lvl = (v & 0x80) != 0 ? 1 : 0;
+            int us = (v & 0x7F) * TICK_US;
+            if (us == 0) continue;
+            if (!runs.isEmpty() && runs.get(runs.size() - 1)[0] == lvl) runs.get(runs.size() - 1)[1] += us;
+            else runs.add(new int[]{lvl, us});
+        }
+        if (runs.size() < 6) return null;
+        // Lange Pause am Anfang = Ruhepegel. Ist dieser "an", ist der Pegel invertiert.
+        int idle = runs.get(0)[0];
+        boolean inverted = idle == 1 && runs.get(0)[1] > 10000;
+        if (!inverted) {
+            // Ruhepegel aus dem letzten Lauf ableiten
+            int[] last = runs.get(runs.size() - 1);
+            inverted = last[0] == 1 && last[1] > 10000;
+        }
+        // In Puls/Pause umwandeln, führende Pausen weg, kurze Pausen (Träger) in Pulse einrechnen
+        java.util.ArrayList<Integer> out = new java.util.ArrayList<>(); // abwechselnd Puls, Pause, ...
+        for (int[] r : runs) {
+            boolean mark = (r[0] == 1) != inverted;
+            if (out.isEmpty()) {
+                if (mark) out.add(r[1]);
+                continue;
+            }
+            boolean lastIsMark = (out.size() % 2) == 1;
+            if (mark == lastIsMark) {
+                out.set(out.size() - 1, out.get(out.size() - 1) + r[1]);
+            } else if (mark && out.size() >= 2 && out.get(out.size() - 1) < 150) {
+                // Trägerlücke: Pause + diesen Puls dem vorherigen Puls zuschlagen
+                int gap = out.remove(out.size() - 1);
+                out.set(out.size() - 1, out.get(out.size() - 1) + gap + r[1]);
+            } else {
+                out.add(r[1]);
+            }
+        }
+        if (out.size() % 2 == 0) out.remove(out.size() - 1); // muss mit Puls enden
+        // Sehr lange Pausen (>100 ms) begrenzen
+        for (int i = 1; i < out.size(); i += 2) if (out.get(i) > 100000) out.set(i, 100000);
+        if (out.size() < 5) return null;
+        int[] res = new int[out.size()];
+        for (int i = 0; i < res.length; i++) res[i] = out.get(i);
+        return res;
+    }
+
+    /** Liest ein vollständiges (ggf. fragmentiertes) Paket, beginnend mit "ST" und endend mit "EN". */
+    private byte[] readPacket(long timeoutMs) {
+        byte[] buf = new byte[64];
+        ByteArrayOutputStream pk = new ByteArrayOutputStream();
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < end) {
+            int wait = (int) Math.max(1, Math.min(200, end - System.currentTimeMillis()));
+            int n = conn.bulkTransfer(epIn, buf, buf.length, wait);
+            if (n < 5 || buf[0] != 0x01) continue;
+            int len = Math.min((buf[1] & 0xFF) - 3, n - 5);
+            int fragCount = buf[3] & 0xFF, fragIdx = buf[4] & 0xFF;
+            if (fragIdx == 1) pk.reset();
+            if (len > 0) pk.write(buf, 5, len);
+            if (fragIdx >= fragCount) {
+                byte[] p = pk.toByteArray();
+                pk.reset();
+                if (p.length >= 7 && p[0] == 'S' && p[1] == 'T' && p[p.length - 2] == 'E' && p[p.length - 1] == 'N') {
+                    return p;
+                }
+            }
+        }
+        return null;
+    }
+
     /** µs-Muster -> Tiqiaa-Bytes mit Fehlerausgleich über die gesamte Dauer. */
     static byte[] encode(int[] patternUs, int repeats, int gapUs) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
