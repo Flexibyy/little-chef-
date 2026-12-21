@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         updateMode();
 
         // Großer Power-Knopf
-        Button power = makeButton("⏻", "#D93025", 44);
+        Button power = makeButton("POWER", "#D93025", 30);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(160), dp(160));
         lp.bottomMargin = dp(16);
         power.setLayoutParams(lp);
@@ -279,11 +279,11 @@ public class MainActivity extends Activity {
         }
         segs.add(new int[]{0, 50000});
         int total = 0;
-        for (int[] sg : segs) total += Math.round(sg[1] * SAMPLE_RATE / 1e6f);
+        for (int[] sg : segs) total += (int) Math.round(sg[1] * (double) SAMPLE_RATE / 1e6);
         short[] out = new short[total * 2];
         int n = 0;
         for (int[] sg : segs) {
-            int len = Math.round(sg[1] * SAMPLE_RATE / 1e6f);
+            int len = (int) Math.round(sg[1] * (double) SAMPLE_RATE / 1e6);
             for (int k = 0; k < len; k++, n++) {
                 short v = 0;
                 if (sg[0] == 1) {
