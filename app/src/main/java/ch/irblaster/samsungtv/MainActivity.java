@@ -6,6 +6,11 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.ConsumerIrManager;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -45,13 +50,22 @@ public class MainActivity extends Activity {
     private static final long OK        = 0xE0E016E9L;
     private static final long BACK      = 0xE0E01AE5L;
 
+    private static final int SAMPLE_RATE = 48000;
+    private static final int AUDIO_CARRIER = 19000; // 2 x 19 kHz gegenphasig = 38 kHz an der IR-LED
+
     private ConsumerIrManager ir;
+    private AudioManager audio;
     private TextView status;
+    private Button modeBtn;
+    private boolean useAudio;
+    private volatile boolean sending;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
+        audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        useAudio = !hasIr(); // Ohne eingebauten Sender automatisch USB-C
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -71,8 +85,15 @@ public class MainActivity extends Activity {
         status.setTextColor(Color.parseColor("#9AA4B2"));
         status.setPadding(0, dp(6), 0, dp(24));
         status.setGravity(Gravity.CENTER);
-        status.setText(hasIr() ? "IR-Blaster bereit" : "Kein IR-Blaster gefunden!");
         root.addView(status);
+
+        modeBtn = makeButton("", "#1A73E8", 15);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(260), dp(48));
+        mlp.bottomMargin = dp(20);
+        modeBtn.setLayoutParams(mlp);
+        modeBtn.setOnClickListener(v -> { useAudio = !useAudio; updateMode(); });
+        root.addView(modeBtn);
+        updateMode();
 
         // Großer Power-Knopf
         Button power = makeButton("⏻", "#D93025", 44);
@@ -110,6 +131,35 @@ public class MainActivity extends Activity {
         setContentView(sv);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (modeBtn != null) updateMode();
+    }
+
+    private void updateMode() {
+        modeBtn.setText(useAudio ? "Modus: USB-C-Blaster" : "Modus: Eingebauter IR");
+        if (useAudio) {
+            status.setText(usbAudioConnected()
+                    ? "USB-C-Blaster erkannt – bereit"
+                    : "USB-C-Blaster einstecken (nicht erkannt)");
+        } else {
+            status.setText(hasIr() ? "Eingebauter IR-Blaster bereit" : "Kein eingebauter IR-Blaster!");
+        }
+    }
+
+    private boolean usbAudioConnected() {
+        if (android.os.Build.VERSION.SDK_INT < 23) return true;
+        for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int t = d.getType();
+            if (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE
+                    || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean hasIr() {
         return ir != null && ir.hasIrEmitter();
     }
@@ -142,6 +192,10 @@ public class MainActivity extends Activity {
     }
 
     private void send(long code, String name) {
+        if (useAudio) {
+            sendAudio(samsungPattern(code), name);
+            return;
+        }
         if (!hasIr()) {
             Toast.makeText(this, "Dieses Handy hat keinen IR-Blaster", Toast.LENGTH_LONG).show();
             return;
@@ -153,6 +207,74 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             status.setText("Fehler: " + e.getMessage());
         }
+    }
+
+    /**
+     * USB-C-/Klinken-Blaster: Die IR-LEDs hängen zwischen linkem und rechtem Kanal.
+     * Links +19 kHz, rechts gegenphasig -> die LEDs blinken mit 38 kHz.
+     */
+    private void sendAudio(int[] pattern, String name) {
+        if (sending) return;
+        sending = true;
+        status.setText("Sende " + name + " …");
+        new Thread(() -> {
+            String result;
+            int oldVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+            AudioTrack track = null;
+            try {
+                short[] pcm = buildAudio(pattern);
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC,
+                        audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0);
+                track = new AudioTrack(
+                        new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                        new AudioFormat.Builder()
+                                .setSampleRate(SAMPLE_RATE)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build(),
+                        pcm.length * 2, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                track.write(pcm, 0, pcm.length);
+                track.play();
+                Thread.sleep((pcm.length / 2) * 1000L / SAMPLE_RATE + 100);
+                result = "Gesendet: " + name + " (USB-C)";
+            } catch (Exception e) {
+                result = "Fehler: " + e.getMessage();
+            } finally {
+                if (track != null) { try { track.stop(); } catch (Exception ignored) {} track.release(); }
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, oldVol, 0);
+                sending = false;
+            }
+            final String r = result;
+            runOnUiThread(() -> { status.setText(r); buzz(); });
+        }).start();
+    }
+
+    /** Pattern (µs) -> Stereo-PCM. 300 ms Stille vorab, damit der USB-DAC aufwacht. Frame 2x mit 46 ms Pause. */
+    static short[] buildAudio(int[] pattern) {
+        java.util.ArrayList<int[]> segs = new java.util.ArrayList<>();
+        segs.add(new int[]{0, 300000});
+        for (int rep = 0; rep < 2; rep++) {
+            for (int i = 0; i < pattern.length; i++) segs.add(new int[]{i % 2 == 0 ? 1 : 0, pattern[i]});
+            segs.add(new int[]{0, 46000});
+        }
+        segs.add(new int[]{0, 50000});
+        int total = 0;
+        for (int[] sg : segs) total += Math.round(sg[1] * SAMPLE_RATE / 1e6f);
+        short[] out = new short[total * 2];
+        int n = 0;
+        for (int[] sg : segs) {
+            int len = Math.round(sg[1] * SAMPLE_RATE / 1e6f);
+            for (int k = 0; k < len; k++, n++) {
+                short v = 0;
+                if (sg[0] == 1) {
+                    v = (short) (Math.sin(2 * Math.PI * AUDIO_CARRIER * n / SAMPLE_RATE) * 32767);
+                }
+                out[2 * n] = v;
+                out[2 * n + 1] = (short) -v;
+            }
+        }
+        return out;
     }
 
     /** Baut das Puls/Pausen-Muster (Mikrosekunden) für einen Samsung32-Code. */
