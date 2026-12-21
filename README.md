@@ -5,7 +5,11 @@ Mini-Android-App, die über den eingebauten IR-Blaster des Handys einen Samsung-
 ## Installieren
 `SamsungTvIr.apk` aufs Handy laden und öffnen (Installation aus unbekannten Quellen erlauben).
 
-## USB-C-Blaster
+## Tiqiaa-USB-Stick (ZaZa Remote, VID 10C4 / PID 8468)
+Wird direkt per USB angesteuert (Protokoll nach XenRE/tiqiaa-usb-ir). Stick einstecken,
+App öffnen bzw. beim Einstecken auswählen, beim ersten Senden USB-Zugriff erlauben.
+
+## Audio-Blaster
 Funktioniert mit den gängigen USB-C-IR-Sticks, die sich am Handy wie Kopfhörer anmelden.
 Die App gibt das IR-Signal als Ton aus (19 kHz gegenphasig auf links/rechts = 38 kHz an der LED).
 Ohne eingebauten IR-Sender schaltet die App automatisch auf USB-C; oben lässt sich der Modus wechseln.

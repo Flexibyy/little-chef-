@@ -57,9 +57,38 @@ public class MainActivity extends Activity {
     private AudioManager audio;
     private TextView status;
     private Button modeBtn;
-    private boolean useAudio;
+    private static final int MODE_IR = 0, MODE_TIQIAA = 1, MODE_AUDIO = 2;
+    private static final String ACTION_USB_PERMISSION = "ch.irblaster.samsungtv.USB_PERMISSION";
+    private int mode;
+    private android.hardware.usb.UsbManager usb;
+    private TiqiaaUsb tiqiaa;
+    private long pendingCode = -1;
+    private String pendingName;
+    private final java.util.concurrent.ExecutorService worker =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    private final android.content.BroadcastReceiver usbReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, android.content.Intent intent) {
+            String a = intent.getAction();
+            if (ACTION_USB_PERMISSION.equals(a)) {
+                boolean ok = intent.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (ok && pendingCode >= 0) {
+                    long code = pendingCode;
+                    pendingCode = -1;
+                    sendTiqiaa(code, pendingName);
+                } else if (!ok) {
+                    status.setText("USB-Zugriff verweigert");
+                }
+            } else if (android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED.equals(a)) {
+                closeTiqiaa();
+                updateMode();
+            }
+        }
+    };
     private volatile boolean sending;
 
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag") // nur < Android 13
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -81,7 +110,15 @@ public class MainActivity extends Activity {
         }
         ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        useAudio = !hasIr(); // Ohne eingebauten Sender automatisch USB-C
+        usb = (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
+        mode = defaultMode();
+        android.content.IntentFilter filter = new android.content.IntentFilter(ACTION_USB_PERMISSION);
+        filter.addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(usbReceiver, filter);
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -107,7 +144,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(dp(260), dp(48));
         mlp.bottomMargin = dp(20);
         modeBtn.setLayoutParams(mlp);
-        modeBtn.setOnClickListener(v -> { useAudio = !useAudio; updateMode(); });
+        modeBtn.setOnClickListener(v -> { mode = (mode + 1) % 3; updateMode(); });
         root.addView(modeBtn);
         updateMode();
 
@@ -160,9 +197,41 @@ public class MainActivity extends Activity {
         if (modeBtn != null) updateMode();
     }
 
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        // Stick wurde eingesteckt -> automatisch auf Tiqiaa umschalten
+        if (tiqiaaDevice() != null) { mode = MODE_TIQIAA; updateMode(); }
+    }
+
+    @Override
+    protected void onDestroy() {
+        try { unregisterReceiver(usbReceiver); } catch (Exception ignored) { }
+        worker.execute(this::closeTiqiaa);
+        worker.shutdown();
+        super.onDestroy();
+    }
+
+    private int defaultMode() {
+        if (tiqiaaDevice() != null) return MODE_TIQIAA;
+        if (hasIr()) return MODE_IR;
+        return MODE_AUDIO;
+    }
+
+    private android.hardware.usb.UsbDevice tiqiaaDevice() {
+        try { return usb == null ? null : TiqiaaUsb.find(usb); } catch (Throwable t) { return null; }
+    }
+
     private void updateMode() {
-        modeBtn.setText(useAudio ? "Modus: USB-C-Blaster" : "Modus: Eingebauter IR");
-        if (useAudio) {
+        if (mode == MODE_TIQIAA) {
+            modeBtn.setText("Modus: USB-Stick (Tiqiaa)");
+            status.setText(tiqiaaDevice() != null
+                    ? "Tiqiaa-Stick erkannt – bereit"
+                    : "Tiqiaa-Stick einstecken (nicht erkannt)");
+            return;
+        }
+        modeBtn.setText(mode == MODE_AUDIO ? "Modus: Audio-Blaster" : "Modus: Eingebauter IR");
+        if (mode == MODE_AUDIO) {
             status.setText(usbAudioConnected()
                     ? "USB-C-Blaster erkannt – bereit"
                     : "USB-C-Blaster einstecken (nicht erkannt)");
@@ -264,7 +333,11 @@ public class MainActivity extends Activity {
     }
 
     private void send(long code, String name) {
-        if (useAudio) {
+        if (mode == MODE_TIQIAA) {
+            sendTiqiaa(code, name);
+            return;
+        }
+        if (mode == MODE_AUDIO) {
             sendAudio(samsungPattern(code), name);
             return;
         }
@@ -278,6 +351,45 @@ public class MainActivity extends Activity {
             buzz();
         } catch (Throwable e) {
             status.setText("Fehler: " + e);
+        }
+    }
+
+    private void sendTiqiaa(long code, String name) {
+        android.hardware.usb.UsbDevice dev = tiqiaaDevice();
+        if (dev == null) {
+            status.setText("Tiqiaa-Stick nicht gefunden – einstecken");
+            return;
+        }
+        if (!usb.hasPermission(dev)) {
+            pendingCode = code;
+            pendingName = name;
+            android.content.Intent i = new android.content.Intent(ACTION_USB_PERMISSION).setPackage(getPackageName());
+            int flags = android.os.Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0;
+            usb.requestPermission(dev, android.app.PendingIntent.getBroadcast(this, 0, i, flags));
+            status.setText("USB-Zugriff erlauben …");
+            return;
+        }
+        status.setText("Sende " + name + " …");
+        final int[] pattern = samsungPattern(code);
+        worker.execute(() -> {
+            String result;
+            try {
+                if (tiqiaa == null) tiqiaa = new TiqiaaUsb(usb, dev);
+                tiqiaa.sendIr(pattern, 2, 46000);
+                result = "Gesendet: " + name + " (Tiqiaa)";
+            } catch (Throwable e) {
+                closeTiqiaa();
+                result = "Fehler: " + e.getMessage();
+            }
+            final String r = result;
+            runOnUiThread(() -> { status.setText(r); buzz(); });
+        });
+    }
+
+    private void closeTiqiaa() {
+        if (tiqiaa != null) {
+            try { tiqiaa.close(); } catch (Throwable ignored) { }
+            tiqiaa = null;
         }
     }
 
