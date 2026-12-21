@@ -63,6 +63,22 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        final android.content.SharedPreferences prefs = getSharedPreferences("crash", MODE_PRIVATE);
+        final Thread.UncaughtExceptionHandler def = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            java.io.StringWriter sw = new java.io.StringWriter();
+            e.printStackTrace(new java.io.PrintWriter(sw));
+            prefs.edit().putString("last", sw.toString()).commit();
+            if (def != null) def.uncaughtException(t, e);
+        });
+        String last = prefs.getString("last", null);
+        if (last != null) {
+            prefs.edit().remove("last").apply();
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Letzter Absturz (bitte Screenshot schicken)")
+                    .setMessage(last.length() > 1500 ? last.substring(0, 1500) : last)
+                    .setPositiveButton("OK", null).show();
+        }
         ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         useAudio = !hasIr(); // Ohne eingebauten Sender automatisch USB-C
@@ -149,7 +165,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean usbAudioConnected() {
-        if (android.os.Build.VERSION.SDK_INT < 23) return true;
+        if (android.os.Build.VERSION.SDK_INT < 23 || audio == null) return true;
         for (AudioDeviceInfo d : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             int t = d.getType();
             if (t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE
@@ -204,8 +220,8 @@ public class MainActivity extends Activity {
             ir.transmit(FREQ, samsungPattern(code));
             status.setText("Gesendet: " + name);
             buzz();
-        } catch (Exception e) {
-            status.setText("Fehler: " + e.getMessage());
+        } catch (Throwable e) {
+            status.setText("Fehler: " + e);
         }
     }
 
@@ -223,8 +239,7 @@ public class MainActivity extends Activity {
             AudioTrack track = null;
             try {
                 short[] pcm = buildAudio(pattern);
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC,
-                        audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0);
+                setVolume(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 track = new AudioTrack(
                         new AudioAttributes.Builder()
                                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -238,16 +253,20 @@ public class MainActivity extends Activity {
                 track.play();
                 Thread.sleep((pcm.length / 2) * 1000L / SAMPLE_RATE + 100);
                 result = "Gesendet: " + name + " (USB-C)";
-            } catch (Exception e) {
-                result = "Fehler: " + e.getMessage();
+            } catch (Throwable e) {
+                result = "Fehler: " + e;
             } finally {
                 if (track != null) { try { track.stop(); } catch (Exception ignored) {} track.release(); }
-                audio.setStreamVolume(AudioManager.STREAM_MUSIC, oldVol, 0);
+                setVolume(oldVol);
                 sending = false;
             }
             final String r = result;
             runOnUiThread(() -> { status.setText(r); buzz(); });
         }).start();
+    }
+
+    private void setVolume(int v) {
+        try { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0); } catch (Throwable ignored) { }
     }
 
     /** Pattern (µs) -> Stereo-PCM. 300 ms Stille vorab, damit der USB-DAC aufwacht. Frame 2x mit 46 ms Pause. */
@@ -292,11 +311,15 @@ public class MainActivity extends Activity {
     }
 
     private void buzz() {
-        Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        if (vib == null) return;
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            vib.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE));
-        }
+        try {
+            Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib == null) return;
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                vib.vibrate(VibrationEffect.createOneShot(30, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vib.vibrate(30);
+            }
+        } catch (Throwable ignored) { }
     }
 
     private int dp(int v) {
