@@ -111,6 +111,13 @@ public class MainActivity extends Activity {
         root.addView(modeBtn);
         updateMode();
 
+        Button usbInfo = makeButton("USB-Info anzeigen", "#5F6368", 14);
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(dp(260), dp(44));
+        ulp.bottomMargin = dp(20);
+        usbInfo.setLayoutParams(ulp);
+        usbInfo.setOnClickListener(v -> showUsbInfo());
+        root.addView(usbInfo);
+
         // Großer Power-Knopf
         Button power = makeButton("POWER", "#D93025", 30);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(160), dp(160));
@@ -162,6 +169,55 @@ public class MainActivity extends Activity {
         } else {
             status.setText(hasIr() ? "Eingebauter IR-Blaster bereit" : "Kein eingebauter IR-Blaster!");
         }
+    }
+
+    /** Listet alle angeschlossenen USB-Geräte mit IDs, Interfaces und Endpoints. */
+    private void showUsbInfo() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            android.hardware.usb.UsbManager um =
+                    (android.hardware.usb.UsbManager) getSystemService(Context.USB_SERVICE);
+            java.util.Map<String, android.hardware.usb.UsbDevice> list = um.getDeviceList();
+            if (list.isEmpty()) sb.append("Kein USB-Gerät gefunden.\n(OTG in den Einstellungen aktiviert?)");
+            for (android.hardware.usb.UsbDevice d : list.values()) {
+                sb.append(String.format("VID %04X  PID %04X\n", d.getVendorId(), d.getProductId()));
+                sb.append("Klasse ").append(d.getDeviceClass()).append("/").append(d.getDeviceSubclass()).append("\n");
+                if (android.os.Build.VERSION.SDK_INT >= 21) {
+                    try { sb.append("Hersteller: ").append(d.getManufacturerName()).append("\n"); } catch (Throwable ignored) { }
+                    try { sb.append("Produkt: ").append(d.getProductName()).append("\n"); } catch (Throwable ignored) { }
+                }
+                for (int i = 0; i < d.getInterfaceCount(); i++) {
+                    android.hardware.usb.UsbInterface itf = d.getInterface(i);
+                    sb.append(" IF").append(i).append(": Klasse ").append(itf.getInterfaceClass())
+                      .append("/").append(itf.getInterfaceSubclass()).append("/").append(itf.getInterfaceProtocol()).append("\n");
+                    for (int e = 0; e < itf.getEndpointCount(); e++) {
+                        android.hardware.usb.UsbEndpoint ep = itf.getEndpoint(e);
+                        sb.append(String.format("   EP 0x%02X typ %d max %d\n",
+                                ep.getAddress(), ep.getType(), ep.getMaxPacketSize()));
+                    }
+                }
+                sb.append("\n");
+            }
+            if (audio != null && android.os.Build.VERSION.SDK_INT >= 23) {
+                sb.append("Audio-Ausgänge:\n");
+                for (AudioDeviceInfo ad : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    sb.append(" ").append(ad.getProductName()).append(" (Typ ").append(ad.getType()).append(")\n");
+                }
+            }
+        } catch (Throwable t) {
+            sb.append("Fehler: ").append(t);
+        }
+        TextView tv = new TextView(this);
+        tv.setText(sb.toString());
+        tv.setTextIsSelectable(true);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setPadding(dp(20), dp(12), dp(20), dp(12));
+        ScrollView sc = new ScrollView(this);
+        sc.addView(tv);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("USB-Geräte")
+                .setView(sc)
+                .setPositiveButton("OK", null).show();
     }
 
     private boolean usbAudioConnected() {
